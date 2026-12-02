@@ -291,25 +291,28 @@ let a=getRecords().map((x,i)=>({...x,_i:i})).sort((x,y)=>{
 document.getElementById('records').innerHTML=a.length?'<ul>'+a.map(x=>'<li id="attendance-record-'+encodeURIComponent(String(x.studentId))+'-'+x.date+'" style="padding:9px 6px;border-bottom:1px solid #eee">'+x.date+' — '+escapeHtml(x.name)+' ('+escapeHtml(x.className)+') <button onclick="deleteRecord('+x._i+')">Sil</button></li>').join('')+'</ul>':'<p class="small">Henüz kayıt yok.</p>';
 }function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 async function markStudent(s){
-  let a=getRecords();
-  const duplicate=a.some(x=>x.date===today()&&String(x.studentId)===String(s.studentId));
-  if(duplicate){
-    const existing=a.find(x=>x.date===today()&&String(x.studentId)===String(s.studentId));
-    const attendanceButton=[...document.querySelectorAll('.attendance-btn')].find(button=>decodeURIComponent(button.dataset.id||'')===String(s.studentId));
-    if(attendanceButton)attendanceButton.textContent='Zaten kaydedildi ✓';
-    document.getElementById('notice').textContent=s.name+' bugün zaten kaydedilmiş: '+(existing?.date||today())+' · Kayıt listede gösteriliyor.';
+  const button=[...document.querySelectorAll('.attendance-btn')]
+    .find(b=>decodeURIComponent(b.dataset.id||'')===String(s.studentId));
+  let records=getRecords();
+  const existing=records.find(x=>x.date===today()&&String(x.studentId)===String(s.studentId));
+  if(existing){
+    if(button){button.textContent='Zaten kaydedildi ✓';button.disabled=false;}
+    document.getElementById('notice').textContent=s.name+' bugün zaten kaydedilmiş. Kayıt listede gösteriliyor.';
     renderRecords();
     const row=document.getElementById('attendance-record-'+encodeURIComponent(String(s.studentId))+'-'+today());
     if(row){row.style.background='#fff2cc';row.style.border='2px solid #d69e00';row.scrollIntoView({behavior:'smooth',block:'center'});}
     return false;
   }
+
+  if(button){button.disabled=true;button.textContent='Kaydediliyor…';}
+  document.getElementById('notice').textContent=s.name+' için yoklama kaydı işleniyor…';
   const record={date:today(),studentId:s.studentId,name:s.name,className:s.className,createdAt:new Date().toISOString()};
-  a.push(record);
-  putRecords(a);
-  const attendanceButton=[...document.querySelectorAll('.attendance-btn')].find(button=>decodeURIComponent(button.dataset.id||'')===String(s.studentId));
-  if(attendanceButton)attendanceButton.textContent='Kaydedildi ✓';
-  document.getElementById('notice').textContent=s.name+' için kayıt bu telefona kaydedildi; bulut eşitlemesi yapılıyor…';
+  records.push(record);
+  putRecords(records);
+  if(button)button.textContent='Kaydedildi ✓';
+  document.getElementById('notice').textContent=s.name+' için yoklama bu telefona kaydedildi; buluta gönderiliyor…';
   renderRecords();
+
   try{
     const {data:sessionData,error:sessionError}=await cloudClient.auth.getSession();
     if(sessionError)throw sessionError;
@@ -320,15 +323,22 @@ async function markStudent(s){
         .eq('created_by',sessionData.session.user.id);
       if(cleared.error)throw cleared.error;
       await syncAttendanceCloud();
+      const syncMessage=String(cloudStatus.textContent||'');
+      if(/başarısız|giriş yapın|eşitlemek için/i.test(syncMessage)){
+        document.getElementById('notice').textContent=s.name+' yoklaması bu telefona kaydedildi; bulut eşitlemesi tamamlanmadı. '+syncMessage;
+      }else{
+        document.getElementById('notice').textContent=s.name+' yoklaması kaydedildi ve bulutla eşitlendi.';
+      }
     }else{
-      cloudStatus.textContent='Yoklama bu telefona kaydedildi. Bulut eşitlemesi için giriş gerekli.';
+      document.getElementById('notice').textContent=s.name+' yoklaması bu telefona kaydedildi. Bulut eşitlemesi için giriş gerekli.';
     }
   }catch(error){
-    cloudStatus.textContent='Yoklama telefona kaydedildi ancak bulut eşitlemesi başarısız: '+(error.message||'Bilinmeyen hata');
+    document.getElementById('notice').textContent=s.name+' yoklaması bu telefona kaydedildi ancak bulut eşitlemesi başarısız: '+(error.message||'Bilinmeyen hata');
+  }finally{
+    if(button)button.disabled=false;
   }
   return true;
 }
-
 
 async function loadActionHistory(){
   const panel=document.getElementById('actionHistoryList');
