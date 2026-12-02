@@ -124,7 +124,21 @@ function renderStudents(targetId='results',management=false){
     const status=el.querySelector('.student-status');
     if(status)status.textContent=student.active===false?'Durum: Pasif — yoklama listesinde görünmez':'Durum: Aktif';
     const attendance=el.querySelector('.attendance-btn');
-    if(attendance)attendance.onclick=()=>markStudent(student);
+    if(attendance){
+      const activateAttendance=()=>{
+        if(attendance.disabled||attendance.dataset.processing==='1')return;
+        attendance.dataset.processing='1';
+        document.getElementById('search')?.blur();
+        markStudent(student,attendance).finally(()=>{delete attendance.dataset.processing;});
+      };
+      // iPhone Safari may consume the first tap to dismiss the keyboard.
+      // Handle the actual touch/pointer immediately, then suppress the duplicate click.
+      attendance.addEventListener('pointerdown',event=>{
+        event.preventDefault();
+        activateAttendance();
+      },{passive:false});
+      attendance.onclick=activateAttendance;
+    }
     const monthly=el.querySelector('.monthly-report-btn');
     if(monthly)monthly.onclick=()=>toggleStudentMonthlyReport(el,student);
     const edit=el.querySelector('.edit-student-btn');
@@ -290,9 +304,15 @@ let a=getRecords().map((x,i)=>({...x,_i:i})).sort((x,y)=>{
  });
 document.getElementById('records').innerHTML=a.length?'<ul>'+a.map(x=>'<li id="attendance-record-'+encodeURIComponent(String(x.studentId))+'-'+x.date+'" style="padding:9px 6px;border-bottom:1px solid #eee">'+x.date+' — '+escapeHtml(x.name)+' ('+escapeHtml(x.className)+') <button onclick="deleteRecord('+x._i+')">Sil</button></li>').join('')+'</ul>':'<p class="small">Henüz kayıt yok.</p>';
 }function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function markStudent(s){
-  const button=[...document.querySelectorAll('.attendance-btn')]
+let attendanceActionSequence=0;
+async function markStudent(s,buttonOverride=null){
+  const button=buttonOverride||[...document.querySelectorAll('.attendance-btn')]
     .find(b=>decodeURIComponent(b.dataset.id||'')===String(s.studentId));
+  if(button&&button.disabled)return false;
+  const actionId=++attendanceActionSequence;
+  const setNotice=message=>{
+    if(actionId===attendanceActionSequence)document.getElementById('notice').textContent=message;
+  };
   const records=getRecords();
   let record=records.find(x=>x.date===today()&&String(x.studentId)===String(s.studentId));
   const alreadyRecorded=Boolean(record);
@@ -301,20 +321,19 @@ async function markStudent(s){
     records.push(record);
     putRecords(records);
   }else{
-    // Retry cloud save for a local record too; do not return early.
     record={...record,name:s.name,className:s.className};
     putRecords(records.map(x=>x.date===record.date&&String(x.studentId)===String(record.studentId)?record:x));
   }
 
   if(button){button.disabled=true;button.textContent='Kaydedildi ✓';}
-  document.getElementById('notice').textContent=s.name+(alreadyRecorded?' kaydı bulundu; bulut bağlantısı kontrol ediliyor…':' için yoklama bu telefona kaydedildi; buluta gönderiliyor…');
+  setNotice(s.name+(alreadyRecorded?' kaydı bulundu; bulut bağlantısı kontrol ediliyor…':' için yoklama bu telefona kaydedildi; buluta gönderiliyor…'));
   renderRecords();
 
   try{
     const {data:sessionData,error:sessionError}=await cloudClient.auth.getSession();
     if(sessionError)throw sessionError;
     if(!sessionData.session){
-      document.getElementById('notice').textContent=s.name+' yoklaması bu telefona kaydedildi. Buluta göndermek için giriş gerekli.';
+      setNotice(s.name+' yoklaması bu telefona kaydedildi. Buluta göndermek için giriş gerekli.');
       return true;
     }
     const ownerId=sessionData.session.user.id;
@@ -334,12 +353,11 @@ async function markStudent(s){
     },{onConflict:'attendance_date,student_id,created_by'});
     if(saved.error)throw saved.error;
 
-    document.getElementById('notice').textContent=s.name+' yoklaması kaydedildi ve bulutla eşitlendi.';
-    // Reconcile other devices' records after this student's direct save.
+    setNotice(s.name+' yoklaması kaydedildi ve bulutla eşitlendi.');
     syncAttendanceCloud().catch(()=>{});
     return true;
   }catch(error){
-    document.getElementById('notice').textContent=s.name+' yoklaması bu telefona kaydedildi ancak buluta gönderilemedi: '+(error.message||'Bilinmeyen hata')+'. Tekrar dokunarak bulut kaydını yeniden deneyebilirsiniz.';
+    setNotice(s.name+' yoklaması bu telefona kaydedildi ancak buluta gönderilemedi: '+(error.message||'Bilinmeyen hata')+'. Tekrar dokunarak bulut kaydını yeniden deneyebilirsiniz.');
     return false;
   }finally{
     if(button){button.disabled=false;button.textContent='Kaydedildi ✓';}
